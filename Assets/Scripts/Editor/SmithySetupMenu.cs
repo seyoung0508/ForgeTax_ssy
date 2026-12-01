@@ -1,0 +1,412 @@
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+namespace Smithy.EditorTools
+{
+    /// <summary>
+    /// 메뉴 Smithy:
+    ///  1. 샘플 유물 에셋 만들기     — Assets/Data/Relics에 RelicData 12개 생성 + 씬의 RelicManager에 연결
+    ///  2. BalanceConfig 에셋 만들기 — Assets/Data/BalanceConfig.asset 생성 + GameLoopManager에 연결
+    ///  3. 자판기·상납대·종 배치     — 기본 도형으로 상점·상납 구역을 만들고 컴포넌트를 모두 연결
+    /// </summary>
+    public static class SmithySetupMenu
+    {
+        const string DataFolder = "Assets/Data";
+        const string RelicFolder = "Assets/Data/Relics";
+        const string MaterialFolder = "Assets/Materials/Placeholder";
+
+        // ───────── 1. 유물 에셋 ─────────
+
+        [MenuItem("Smithy/1. 샘플 유물 에셋 만들기", priority = 1)]
+        public static void CreateSampleRelics()
+        {
+            EnsureFolder(RelicFolder);
+            var assets = new List<RelicData>();
+            foreach (RelicData sample in RelicData.CreateSamples())
+            {
+                string path = $"{RelicFolder}/{sample.id}.asset";
+                RelicData existing = AssetDatabase.LoadAssetAtPath<RelicData>(path);
+                if (existing != null)
+                {
+                    Object.DestroyImmediate(sample);
+                    assets.Add(existing);
+                    continue;
+                }
+                AssetDatabase.CreateAsset(sample, path);
+                assets.Add(sample);
+            }
+            AssetDatabase.SaveAssets();
+
+            RelicManager manager = Object.FindAnyObjectByType<RelicManager>();
+            if (manager != null)
+            {
+                var so = new SerializedObject(manager);
+                SerializedProperty pool = so.FindProperty("relicPool");
+                pool.arraySize = assets.Count;
+                for (int i = 0; i < assets.Count; i++) pool.GetArrayElementAtIndex(i).objectReferenceValue = assets[i];
+                so.ApplyModifiedProperties();
+                MarkDirty(manager.gameObject);
+                Debug.Log($"[Smithy] 유물 {assets.Count}개를 {RelicFolder}에 만들고 RelicManager에 연결했습니다.", manager);
+            }
+            else
+            {
+                Debug.Log($"[Smithy] 유물 {assets.Count}개를 {RelicFolder}에 만들었습니다. 씬에 RelicManager가 없어서 연결은 하지 않았습니다 (3번 메뉴가 만들어 줍니다).");
+            }
+            Selection.activeObject = AssetDatabase.LoadAssetAtPath<Object>(RelicFolder);
+        }
+
+        // ───────── 2. BalanceConfig ─────────
+
+        [MenuItem("Smithy/2. BalanceConfig 에셋 만들기", priority = 2)]
+        public static void CreateBalanceConfig()
+        {
+            EnsureFolder(DataFolder);
+            string path = $"{DataFolder}/BalanceConfig.asset";
+            BalanceConfig cfg = AssetDatabase.LoadAssetAtPath<BalanceConfig>(path);
+            if (cfg == null)
+            {
+                cfg = ScriptableObject.CreateInstance<BalanceConfig>();
+                AssetDatabase.CreateAsset(cfg, path);
+                AssetDatabase.SaveAssets();
+            }
+            GameLoopManager game = Object.FindAnyObjectByType<GameLoopManager>();
+            if (game != null)
+            {
+                SetRef(game, "balance", cfg);
+                MarkDirty(game.gameObject);
+            }
+            Selection.activeObject = cfg;
+            Debug.Log($"[Smithy] {path} 준비 완료{(game != null ? " — GameLoopManager에 연결했습니다." : ".")}");
+        }
+
+        // ───────── 3. 자판기 · 상납대 · 종 ─────────
+
+        [MenuItem("Smithy/3. 자판기·상납대·종 배치 (기본 도형)", priority = 3)]
+        public static void BuildShopAndTribute()
+        {
+            Mats mats = Mats.Create();
+
+            GameObject systems = EnsureSystems();
+            EnsureHud();
+            EnsureViewAnchors();
+
+            GameObject machine = BuildVendingMachine(mats);
+            BuildTributeZone(mats, systems);
+
+            // 유물 에셋이 이미 있으면 연결
+            if (AssetDatabase.IsValidFolder(RelicFolder)) CreateSampleRelics();
+
+            Selection.activeGameObject = machine;
+            EditorSceneManager.MarkSceneDirty(machine.scene);
+            Debug.Log("[Smithy] 자판기·상납대·종을 배치했습니다. 씬을 저장한 뒤 ▶ 플레이하세요.");
+        }
+
+        static GameObject EnsureSystems()
+        {
+            GameLoopManager game = Object.FindAnyObjectByType<GameLoopManager>();
+            GameObject go = game != null ? game.gameObject : new GameObject("Systems");
+            if (game == null)
+            {
+                Undo.RegisterCreatedObjectUndo(go, "Create Systems");
+                go.AddComponent<GameLoopManager>();
+            }
+            if (Object.FindAnyObjectByType<RelicManager>() == null) go.AddComponent<RelicManager>();
+            if (Object.FindAnyObjectByType<DayCycleManager>() == null) go.AddComponent<DayCycleManager>();
+            if (Object.FindAnyObjectByType<TributeSystem>() == null) go.AddComponent<TributeSystem>();
+            return go;
+        }
+
+        static void EnsureHud()
+        {
+            if (Object.FindAnyObjectByType<ForgeHud>() != null) return;
+            var go = new GameObject("HUD");
+            Undo.RegisterCreatedObjectUndo(go, "Create HUD");
+            go.AddComponent<ForgeHud>();
+            Debug.LogWarning("[Smithy] HUD를 만들었습니다. HUD의 Font 칸에 한글 TMP 폰트 에셋을 꼭 넣으세요 (없으면 한글이 네모로 나옵니다).", go);
+        }
+
+        /// <summary>CameraViewController에 상점·상납 뷰가 없으면 앵커를 만들어 추가한다.</summary>
+        static void EnsureViewAnchors()
+        {
+            CameraViewController cam = Object.FindAnyObjectByType<CameraViewController>();
+            if (cam == null)
+            {
+                Debug.LogWarning("[Smithy] CameraViewController가 없어 뷰 앵커를 추가하지 못했습니다. CameraRig를 먼저 만드세요.");
+                return;
+            }
+            var so = new SerializedObject(cam);
+            SerializedProperty views = so.FindProperty("views");
+
+            bool Has(ViewId id)
+            {
+                for (int i = 0; i < views.arraySize; i++)
+                {
+                    SerializedProperty e = views.GetArrayElementAtIndex(i);
+                    if (e.FindPropertyRelative("id").enumValueIndex == (int)id && e.FindPropertyRelative("anchor").objectReferenceValue != null)
+                        return true;
+                }
+                return false;
+            }
+
+            void Add(ViewId id, Vector3 pos, Vector3 euler, float fov)
+            {
+                var anchor = new GameObject($"View_{id}").transform;
+                Undo.RegisterCreatedObjectUndo(anchor.gameObject, "Create View Anchor");
+                GameObject parent = GameObject.Find("ViewAnchors");
+                if (parent != null) anchor.SetParent(parent.transform, false);
+                anchor.SetPositionAndRotation(pos, Quaternion.Euler(euler));
+                int i = views.arraySize;
+                views.arraySize = i + 1;
+                SerializedProperty e = views.GetArrayElementAtIndex(i);
+                e.FindPropertyRelative("id").enumValueIndex = (int)id;
+                e.FindPropertyRelative("anchor").objectReferenceValue = anchor;
+                e.FindPropertyRelative("fieldOfView").floatValue = fov;
+            }
+
+            if (!Has(ViewId.Shop)) Add(ViewId.Shop, new Vector3(-0.2f, 1.6f, 0f), new Vector3(8f, -90f, 0f), 60f);
+            if (!Has(ViewId.Tribute)) Add(ViewId.Tribute, new Vector3(0.2f, 1.6f, 0f), new Vector3(8f, 90f, 0f), 60f);
+            if (!Has(ViewId.Forge)) Add(ViewId.Forge, new Vector3(0f, 1.55f, -0.2f), new Vector3(28f, 0f, 0f), 55f);
+            so.ApplyModifiedProperties();
+            MarkDirty(cam.gameObject);
+        }
+
+        static GameObject BuildVendingMachine(Mats m)
+        {
+            // 상점 구역(-X). 자판기 앞면(로컬 +Z)이 방 가운데(+X)를 보도록 Y=90° 회전.
+            GameObject root = Root("RelicVendingMachine", new Vector3(-2.9f, 0f, 1.2f), Quaternion.Euler(0f, 90f, 0f));
+            Transform shake = Empty("ShakeBody", root.transform, Vector3.zero);
+
+            Prim(PrimitiveType.Cube, "Body", shake, new Vector3(0f, 1f, 0f), new Vector3(0.9f, 2f, 0.7f), m.Iron, keepCollider: true);
+            Prim(PrimitiveType.Cube, "Window", shake, new Vector3(0f, 1.4f, 0.351f), new Vector3(0.8f, 0.55f, 0.01f), m.Glass);
+            Prim(PrimitiveType.Cube, "Sign", shake, new Vector3(0f, 1.92f, 0.36f), new Vector3(0.7f, 0.1f, 0.02f), m.Gold);
+
+            var buttons = new List<VendingOfferButton>();
+            for (int i = 0; i < 3; i++)
+            {
+                float x = -0.26f + i * 0.26f;
+                Transform b = Empty($"Offer_{i}", shake, new Vector3(x, 1.4f, 0.38f));
+                var col = b.gameObject.AddComponent<BoxCollider>();
+                col.size = new Vector3(0.24f, 0.5f, 0.06f);
+                Prim(PrimitiveType.Cube, "Plate", b, new Vector3(0f, -0.2f, -0.02f), new Vector3(0.22f, 0.06f, 0.02f), m.Wood);
+                Transform anchor = Empty("CardAnchor", b, new Vector3(0f, 0.04f, 0.02f));
+                var btn = b.gameObject.AddComponent<VendingOfferButton>();
+                SetEnum(btn, "view", (int)ViewId.Shop);
+                SetRef(btn, "cardAnchor", anchor);
+                buttons.Add(btn);
+            }
+
+            Transform slot = Empty("CoinSlot", shake, new Vector3(0.28f, 0.95f, 0.38f));
+            var slotCol = slot.gameObject.AddComponent<BoxCollider>();
+            slotCol.size = new Vector3(0.26f, 0.14f, 0.08f);
+            Prim(PrimitiveType.Cube, "SlotFrame", slot, Vector3.zero, new Vector3(0.24f, 0.12f, 0.03f), m.Gold);
+            Prim(PrimitiveType.Cube, "SlotHole", slot, new Vector3(0f, 0f, 0.016f), new Vector3(0.18f, 0.025f, 0.005f), m.Dark);
+            var coin = slot.gameObject.AddComponent<VendingCoinSlot>();
+            SetEnum(coin, "view", (int)ViewId.Shop);
+
+            Prim(PrimitiveType.Cube, "Tray", shake, new Vector3(0f, 0.35f, 0.4f), new Vector3(0.5f, 0.15f, 0.15f), m.Dark);
+            Transform from = Empty("DispenseFrom", shake, new Vector3(0f, 0.4f, 0.3f));
+            Transform present = Empty("DispensePresent", root.transform, new Vector3(0f, 1.15f, 0.9f));
+
+            var vm = root.AddComponent<RelicVendingMachine>();
+            SetRefArray(vm, "offerButtons", buttons.ToArray());
+            SetRef(vm, "body", shake);
+            SetRef(vm, "coinSlotPoint", slot);
+            SetRef(vm, "dispenseFrom", from);
+            SetRef(vm, "dispensePresent", present);
+            SetRef(coin, "machine", vm);
+            return root;
+        }
+
+        static void BuildTributeZone(Mats m, GameObject systems)
+        {
+            // 상납대(Altar): 방 오른쪽(+X). 검은 칸의 +X 방향으로 날을 두고 가로로 놓인다.
+            GameObject altar = Root("TributeAltar", new Vector3(2.0f, 0f, 0f), Quaternion.identity);
+            var altarCol = altar.AddComponent<BoxCollider>();
+            altarCol.center = new Vector3(0f, 0.9f, 0f);
+            altarCol.size = new Vector3(0.9f, 0.25f, 1.9f);
+            Prim(PrimitiveType.Cube, "Top", altar.transform, new Vector3(0f, 0.85f, 0f), new Vector3(0.8f, 0.1f, 1.8f), m.Stone);
+            Prim(PrimitiveType.Cube, "Base", altar.transform, new Vector3(0f, 0.4f, 0f), new Vector3(0.6f, 0.8f, 1.5f), m.Stone);
+            var slots = new List<Transform>();
+            for (int i = 0; i < 6; i++)
+                slots.Add(Empty($"Slot_{i}", altar.transform, new Vector3(-0.25f, 0.92f, -0.75f + i * 0.3f)));
+            var altarStation = altar.AddComponent<SwordSlotStation>();
+            SetEnum(altarStation, "view", (int)ViewId.Tribute);
+            SetEnum(altarStation, "kind", (int)SlotStationKind.Tribute);
+            SetRefArray(altarStation, "slots", slots.ToArray());
+
+            // 창살 너머 징세관 (인간)
+            GameObject booth = Root("CollectorBooth", new Vector3(3.3f, 0f, 0f), Quaternion.identity);
+            Prim(PrimitiveType.Cube, "WallLow", booth.transform, new Vector3(0f, 0.5f, 0f), new Vector3(0.2f, 1f, 2.4f), m.Stone, keepCollider: true);
+            Prim(PrimitiveType.Cube, "WallHigh", booth.transform, new Vector3(0f, 2.6f, 0f), new Vector3(0.2f, 0.8f, 2.4f), m.Stone, keepCollider: true);
+            for (int i = 0; i < 9; i++)
+                Prim(PrimitiveType.Cylinder, $"Bar_{i}", booth.transform, new Vector3(0f, 1.6f, -1.0f + i * 0.25f), new Vector3(0.04f, 0.6f, 0.04f), m.Iron);
+            Transform collectPoint = Empty("CollectPoint", booth.transform, new Vector3(0.1f, 1.3f, 0f));
+            Transform collector = Empty("TaxCollector", booth.transform, new Vector3(0.7f, 0f, 0f));
+            Prim(PrimitiveType.Capsule, "Body", collector, new Vector3(0f, 1.0f, 0f), new Vector3(0.5f, 1.0f, 0.5f), m.Cloth);
+            Prim(PrimitiveType.Sphere, "Head", collector, new Vector3(0f, 2.15f, 0f), Vector3.one * 0.3f, m.Skin);
+            Prim(PrimitiveType.Cylinder, "Hat", collector, new Vector3(0f, 2.35f, 0f), new Vector3(0.36f, 0.06f, 0.36f), m.Dark);
+
+            // 종
+            GameObject bell = Root("Bell", new Vector3(2.3f, 0f, 1.6f), Quaternion.identity);
+            var bellCol = bell.AddComponent<CapsuleCollider>();
+            bellCol.center = new Vector3(0f, 1.2f, 0f);
+            bellCol.height = 2.2f;
+            bellCol.radius = 0.4f;
+            Prim(PrimitiveType.Cube, "PostL", bell.transform, new Vector3(-0.3f, 0.9f, 0f), new Vector3(0.08f, 1.8f, 0.08f), m.Wood);
+            Prim(PrimitiveType.Cube, "PostR", bell.transform, new Vector3(0.3f, 0.9f, 0f), new Vector3(0.08f, 1.8f, 0.08f), m.Wood);
+            Prim(PrimitiveType.Cube, "Beam", bell.transform, new Vector3(0f, 1.8f, 0f), new Vector3(0.7f, 0.08f, 0.08f), m.Wood);
+            Transform pivot = Empty("BellPivot", bell.transform, new Vector3(0f, 1.75f, 0f));
+            Prim(PrimitiveType.Cylinder, "BellBody", pivot, new Vector3(0f, -0.2f, 0f), new Vector3(0.3f, 0.18f, 0.3f), m.Gold);
+            var bellStation = bell.AddComponent<BellStation>();
+            SetEnum(bellStation, "view", (int)ViewId.Tribute);
+            SetRef(bellStation, "bellPivot", pivot);
+
+            // 보관대 (결전용 완성품 3자루)
+            GameObject vault = Root("Vault", new Vector3(2.3f, 0f, -1.6f), Quaternion.identity);
+            var vaultCol = vault.AddComponent<BoxCollider>();
+            vaultCol.center = new Vector3(0f, 0.9f, 0f);
+            vaultCol.size = new Vector3(0.5f, 1.8f, 1.0f);
+            Prim(PrimitiveType.Cube, "Cabinet", vault.transform, new Vector3(0.1f, 0.9f, 0f), new Vector3(0.3f, 1.8f, 1.0f), m.Wood);
+            var vaultSlots = new List<Transform>();
+            for (int i = 0; i < 3; i++)
+            {
+                // 검을 세워 둔다: 칸의 +X(날 방향)가 위를 보게 Z축 90° 회전
+                Transform s = Empty($"Slot_{i}", vault.transform, new Vector3(-0.1f, 0.6f, -0.3f + i * 0.3f));
+                s.localRotation = Quaternion.Euler(0f, 0f, 90f);
+                vaultSlots.Add(s);
+            }
+            var vaultStation = vault.AddComponent<SwordSlotStation>();
+            SetEnum(vaultStation, "view", (int)ViewId.Tribute);
+            SetEnum(vaultStation, "kind", (int)SlotStationKind.Vault);
+            SetRefArray(vaultStation, "slots", vaultSlots.ToArray());
+
+            TributeSystem tribute = Object.FindAnyObjectByType<TributeSystem>();
+            if (tribute == null) tribute = systems.AddComponent<TributeSystem>();
+            SetRef(tribute, "altar", altarStation);
+            SetRef(tribute, "taxCollector", collector);
+            SetRef(tribute, "collectPoint", collectPoint);
+            MarkDirty(tribute.gameObject);
+        }
+
+        // ───────── 도우미 ─────────
+
+        static GameObject Root(string name, Vector3 pos, Quaternion rot)
+        {
+            GameObject existing = GameObject.Find(name);
+            if (existing != null)
+            {
+                Undo.DestroyObjectImmediate(existing); // 다시 실행하면 새로 만든다
+            }
+            var go = new GameObject(name);
+            Undo.RegisterCreatedObjectUndo(go, $"Create {name}");
+            go.transform.SetPositionAndRotation(pos, rot);
+            return go;
+        }
+
+        static Transform Empty(string name, Transform parent, Vector3 localPos)
+        {
+            var t = new GameObject(name).transform;
+            t.SetParent(parent, false);
+            t.localPosition = localPos;
+            return t;
+        }
+
+        static GameObject Prim(PrimitiveType type, string name, Transform parent, Vector3 localPos, Vector3 localScale, Material mat, bool keepCollider = false)
+        {
+            GameObject go = GameObject.CreatePrimitive(type);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localScale = localScale;
+            if (!keepCollider) Object.DestroyImmediate(go.GetComponent<Collider>());
+            if (mat != null) go.GetComponent<Renderer>().sharedMaterial = mat;
+            return go;
+        }
+
+        static void SetRef(Object target, string property, Object value)
+        {
+            var so = new SerializedObject(target);
+            SerializedProperty p = so.FindProperty(property);
+            if (p == null) { Debug.LogError($"[Smithy] {target.GetType().Name}.{property} 필드를 찾지 못했습니다."); return; }
+            p.objectReferenceValue = value;
+            so.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        static void SetEnum(Object target, string property, int index)
+        {
+            var so = new SerializedObject(target);
+            SerializedProperty p = so.FindProperty(property);
+            if (p == null) { Debug.LogError($"[Smithy] {target.GetType().Name}.{property} 필드를 찾지 못했습니다."); return; }
+            p.enumValueIndex = index;
+            so.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        static void SetRefArray(Object target, string property, Object[] values)
+        {
+            var so = new SerializedObject(target);
+            SerializedProperty p = so.FindProperty(property);
+            if (p == null) { Debug.LogError($"[Smithy] {target.GetType().Name}.{property} 필드를 찾지 못했습니다."); return; }
+            p.arraySize = values.Length;
+            for (int i = 0; i < values.Length; i++) p.GetArrayElementAtIndex(i).objectReferenceValue = values[i];
+            so.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        static void MarkDirty(GameObject go)
+        {
+            EditorUtility.SetDirty(go);
+            if (go.scene.IsValid()) EditorSceneManager.MarkSceneDirty(go.scene);
+        }
+
+        static void EnsureFolder(string path)
+        {
+            if (AssetDatabase.IsValidFolder(path)) return;
+            string parent = Path.GetDirectoryName(path).Replace('\\', '/');
+            EnsureFolder(parent);
+            AssetDatabase.CreateFolder(parent, Path.GetFileName(path));
+        }
+
+        /// <summary>플레이스홀더 머티리얼 (URP Lit, 호버 하이라이트용 Emission 켬).</summary>
+        sealed class Mats
+        {
+            public Material Iron, Stone, Wood, Gold, Dark, Glass, Cloth, Skin;
+
+            public static Mats Create()
+            {
+                EnsureFolder(MaterialFolder);
+                return new Mats
+                {
+                    Iron = Get("M_Iron", new Color(0.22f, 0.22f, 0.25f), 0.8f, 0.5f),
+                    Stone = Get("M_Stone", new Color(0.36f, 0.33f, 0.31f), 0f, 0.1f),
+                    Wood = Get("M_Wood", new Color(0.40f, 0.26f, 0.15f), 0f, 0.2f),
+                    Gold = Get("M_Gold", new Color(0.85f, 0.65f, 0.25f), 1f, 0.7f),
+                    Dark = Get("M_Dark", new Color(0.05f, 0.05f, 0.06f), 0f, 0.3f),
+                    Glass = Get("M_Glass", new Color(0.15f, 0.25f, 0.25f), 0f, 0.9f),
+                    Cloth = Get("M_CollectorCloth", new Color(0.35f, 0.08f, 0.10f), 0f, 0.2f),
+                    Skin = Get("M_Skin", new Color(0.85f, 0.68f, 0.55f), 0f, 0.3f),
+                };
+            }
+
+            static Material Get(string name, Color color, float metallic, float smoothness)
+            {
+                string path = $"{MaterialFolder}/{name}.mat";
+                Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+                if (mat != null) return mat;
+                Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+                if (shader == null) shader = Shader.Find("Standard");
+                mat = new Material(shader);
+                mat.SetColor("_BaseColor", color);
+                mat.SetColor("_Color", color);
+                mat.SetFloat("_Metallic", metallic);
+                mat.SetFloat("_Smoothness", smoothness);
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", Color.black);
+                mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+                AssetDatabase.CreateAsset(mat, path);
+                return mat;
+            }
+        }
+    }
+}
