@@ -10,7 +10,9 @@ namespace Smithy
     /// </summary>
     public sealed class RelicCard : MonoBehaviour
     {
-        static readonly MaterialPropertyBlock Block = new MaterialPropertyBlock();
+        // Unity는 컴포넌트 생성 중(정적·필드 초기화)에 네이티브 객체를 만들 수 없으므로 처음 쓸 때 만든다.
+        static MaterialPropertyBlock _block;
+        static MaterialPropertyBlock Block => _block ??= new MaterialPropertyBlock();
 
         public RelicData Relic { get; private set; }
 

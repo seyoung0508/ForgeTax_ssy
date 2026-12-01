@@ -16,7 +16,9 @@ namespace Smithy
         public static readonly int ColorId = Shader.PropertyToID("_Color");
         public static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
 
-        static readonly MaterialPropertyBlock Block = new MaterialPropertyBlock();
+        // Unity는 컴포넌트 생성 중(정적·필드 초기화)에 네이티브 객체를 만들 수 없으므로 처음 쓸 때 만든다.
+        static MaterialPropertyBlock _block;
+        static MaterialPropertyBlock Block => _block ??= new MaterialPropertyBlock();
 
         readonly List<Renderer> _renderers = new List<Renderer>();
         readonly Dictionary<Renderer, Color> _baseColors = new Dictionary<Renderer, Color>();

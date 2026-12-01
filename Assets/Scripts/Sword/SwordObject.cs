@@ -19,7 +19,9 @@ namespace Smithy
     public sealed class SwordObject : MonoBehaviour
     {
         static int _nextId;
-        static readonly MaterialPropertyBlock Block = new MaterialPropertyBlock();
+        // Unity는 컴포넌트 생성 중(정적·필드 초기화)에 네이티브 객체를 만들 수 없으므로 처음 쓸 때 만든다.
+        static MaterialPropertyBlock _block;
+        static MaterialPropertyBlock Block => _block ??= new MaterialPropertyBlock();
 
         BalanceConfig _cfg;
         Transform _model;              // 튕김 연출이 걸리는 부모

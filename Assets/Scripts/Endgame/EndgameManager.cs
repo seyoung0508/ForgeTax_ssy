@@ -66,7 +66,9 @@ namespace Smithy
             "글자\n<b>TextMeshPro</b>\n\n\n" +
             "족쇄는 끊어졌고, 모루는 여전히 뜨겁다.\n\n\n플레이해 주셔서 고맙습니다.";
 
-        static readonly MaterialPropertyBlock Block = new MaterialPropertyBlock();
+        // Unity는 컴포넌트 생성 중(정적·필드 초기화)에 네이티브 객체를 만들 수 없으므로 처음 쓸 때 만든다.
+        static MaterialPropertyBlock _block;
+        static MaterialPropertyBlock Block => _block ??= new MaterialPropertyBlock();
 
         EndgameUI _ui;
         SwordObject _champion;
