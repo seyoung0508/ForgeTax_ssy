@@ -6,15 +6,14 @@ namespace Smithy
     /// <summary>
     /// 작업대 공통 기반. 뷰 소속과 호버 하이라이트(Emission을 살짝 올림)를 처리한다.
     /// 하위 클래스는 CanInteract / GetPrompt / Interact만 구현하면 된다.
-    /// 하이라이트가 보이려면 작업대 머티리얼의 Emission이 켜져 있어야 한다 (씬 빌더가 만드는 머티리얼은 켜져 있다).
+    /// 하이라이트는 자식 렌더러를 자동으로 찾으므로, 자식 모델을 외부 3D 모델로 갈아끼워도 그대로 동작한다.
     /// </summary>
     public abstract class InteractableBase : MonoBehaviour, IInteractable
     {
         [SerializeField] protected ViewId view = ViewId.Forge;
         [SerializeField] Color highlightColor = new Color(0.22f, 0.16f, 0.08f);
 
-        static readonly MaterialPropertyBlock Block = new MaterialPropertyBlock();
-        readonly List<Renderer> _highlighted = new List<Renderer>();
+        RendererGroup _highlight;
 
         public ViewId View => view;
         public virtual bool SupportsHold => false;
@@ -31,34 +30,22 @@ namespace Smithy
 
         protected virtual void OnDisable() => SetHighlight(false);
 
+        /// <summary>
+        /// 자식의 모든 MeshRenderer / SkinnedMeshRenderer(검·카드·3D 글자 제외)의 발광을 살짝 올린다.
+        /// 기본 도형이든 외부 모델이든 상관없다. 외부 모델 머티리얼의 Emission이 꺼져 있으면 처음 한 번 켠다.
+        /// </summary>
         void SetHighlight(bool on)
         {
-            // 끌 때는 켤 때 건드린 렌더러만 되돌린다.
-            if (!on)
+            if (on)
             {
-                foreach (Renderer r in _highlighted)
-                {
-                    if (r == null) continue;
-                    r.GetPropertyBlock(Block);
-                    Block.SetColor(RuntimeMaterials.EmissionColorId, Color.black);
-                    r.SetPropertyBlock(Block);
-                }
-                _highlighted.Clear();
-                return;
+                // 자식 모델이 바뀌었을 수 있으므로 켤 때마다 다시 모은다
+                _highlight = RendererGroup.Collect(transform);
+                _highlight.SetEmission(highlightColor);
             }
-
-            _highlighted.Clear();
-            foreach (Renderer r in GetComponentsInChildren<Renderer>())
+            else if (_highlight != null)
             {
-                // 검(온도 발광), 유물 카드, 3D 글자, 파티클은 건드리지 않는다.
-                if (r.GetComponentInParent<SwordObject>() != null) continue;
-                if (r.GetComponentInParent<RelicCard>() != null) continue;
-                if (r.GetComponent<TMPro.TMP_Text>() != null) continue;
-                if (!(r is MeshRenderer)) continue;
-                r.GetPropertyBlock(Block);
-                Block.SetColor(RuntimeMaterials.EmissionColorId, highlightColor);
-                r.SetPropertyBlock(Block);
-                _highlighted.Add(r);
+                _highlight.SetEmission(Color.black);
+                _highlight = null;
             }
         }
 

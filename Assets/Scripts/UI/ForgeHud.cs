@@ -71,7 +71,7 @@ namespace Smithy
             RefreshStatic();
             OnPhaseChanged(_game.Phase);
             // GameLoopManager가 먼저 시작해서 첫날 알림을 놓쳤으므로 여기서 한 번 보여준다.
-            ShowToast($"{_game.Day}일차 — 할당량 {_game.Quota:N0} · 석탄 {_game.Coal}");
+            if (_game.Phase != GamePhase.Title) ShowToast($"{_game.Day}일차 — 할당량 {_game.Quota:N0} · 석탄 {_game.Coal}");
         }
 
         void OnDestroy()
@@ -205,7 +205,7 @@ namespace Smithy
         void OnPhaseChanged(GamePhase phase)
         {
             // 결전과 엔딩은 EndgameUI가 화면을 맡는다
-            bool endgameScreen = phase == GamePhase.Duel || phase == GamePhase.Ending;
+            bool endgameScreen = phase == GamePhase.Duel || phase == GamePhase.Ending || phase == GamePhase.Title;
             _rootGroup.alpha = endgameScreen ? 0f : 1f;
             _rootGroup.blocksRaycasts = !endgameScreen;
 

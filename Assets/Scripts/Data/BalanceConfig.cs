@@ -17,6 +17,15 @@ namespace Smithy
         public Color guardColor = new Color(0.3f, 0.3f, 0.32f);
         public Color gripColor = new Color(0.35f, 0.22f, 0.12f);
 
+        [Header("외부 3D 모델 (선택)")]
+        [Tooltip("이 등급에서 쓸 검 모델 프리팹. 비우면 위 수치로 기본 도형 검을 만든다")]
+        public GameObject modelPrefab;
+        [Tooltip("모델 위치 보정. 검 원점 = 손잡이와 날이 만나는 곳, 날은 +X 방향")]
+        public Vector3 modelOffset;
+        [Tooltip("모델 회전 보정 (도). 날이 +X를 향하도록 맞춘다")]
+        public Vector3 modelEuler;
+        [Min(0.0001f)] public float modelScale = 1f;
+
         public SwordTier() { }
 
         public SwordTier(string name, int minLevel, float length, float width, float guard, Color blade, Color guardColor, Color grip)

@@ -21,6 +21,14 @@ namespace Smithy
             get
             {
                 if (_lit != null) return _lit;
+                // 빌드에서 셰이더가 빠지지 않도록 Smithy 메뉴 6번이 Resources에 만들어 두는 머티리얼을 먼저 쓴다.
+                Material template = Resources.Load<Material>("SmithyRuntimeLit");
+                if (template != null)
+                {
+                    _lit = new Material(template) { name = "Smithy Runtime Lit" };
+                    _lit.EnableKeyword("_EMISSION");
+                    return _lit;
+                }
                 Shader shader = Shader.Find("Universal Render Pipeline/Lit");
                 if (shader == null) shader = Shader.Find("Standard");
                 _lit = new Material(shader) { name = "Smithy Runtime Lit" };

@@ -12,10 +12,19 @@ namespace Smithy
         const float SlowScale = 0.05f;
         static Tween _restore;
         static float _until;
+        static bool _paused;
+
+        /// <summary>일시정지 중에는 시간을 0으로 두고, 히트스톱이 끝나도 1로 돌리지 않는다.</summary>
+        public static void SetPaused(bool paused)
+        {
+            _paused = paused;
+            if (paused) Time.timeScale = 0f;
+            else Time.timeScale = _restore != null && _restore.IsActive() ? SlowScale : 1f;
+        }
 
         public static void Play(float seconds)
         {
-            if (seconds <= 0f) return;
+            if (seconds <= 0f || _paused) return;
             float now = Time.unscaledTime;
             // 이미 더 긴 히트스탑이 진행 중이면 그대로 둔다.
             if (_restore != null && _restore.IsActive() && now + seconds <= _until) return;
@@ -23,7 +32,7 @@ namespace Smithy
             _until = now + seconds;
             _restore?.Kill();
             Time.timeScale = SlowScale;
-            _restore = DOVirtual.DelayedCall(seconds, () => Time.timeScale = 1f, true);
+            _restore = DOVirtual.DelayedCall(seconds, () => Time.timeScale = _paused ? 0f : 1f, true);
         }
 
         /// <summary>씬 전환·재시작 때 시간 배율을 원래대로 돌린다.</summary>
@@ -31,6 +40,7 @@ namespace Smithy
         {
             _restore?.Kill();
             _restore = null;
+            _paused = false;
             Time.timeScale = 1f;
         }
     }

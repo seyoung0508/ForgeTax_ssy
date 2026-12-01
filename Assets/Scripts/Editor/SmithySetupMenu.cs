@@ -12,6 +12,8 @@ namespace Smithy.EditorTools
     ///  2. BalanceConfig 에셋 만들기 — Assets/Data/BalanceConfig.asset 생성 + GameLoopManager에 연결
     ///  3. 자판기·상납대·종 배치     — 기본 도형으로 상점·상납 구역을 만들고 컴포넌트를 모두 연결
     ///  4. 타격감·사운드·결전 매니저 — Systems에 GameFeelManager · AudioManager · EndgameManager 추가
+    ///  5. 대장간 조명 연출 적용     — 어두운 환경광, 안개, DOTween으로 일렁이는 화덕 불빛, 모루 보조광
+    ///  6. 빌드 설정 적용            — 씬 등록, 해상도·창 모드, 빌드에 필요한 셰이더용 Resources 머티리얼
     /// </summary>
     public static class SmithySetupMenu
     {
@@ -117,6 +119,167 @@ namespace Smithy.EditorTools
             MarkDirty(systems);
             Selection.activeGameObject = systems;
             Debug.Log("[Smithy] Systems에 GameFeelManager · AudioManager · EndgameManager를 붙였습니다. 파티클 프리팹·효과음은 비워 두면 기본값을 씁니다.", systems);
+        }
+
+        // ───────── 5. 조명 ─────────
+
+        [MenuItem("Smithy/5. 대장간 조명 연출 적용", priority = 5)]
+        public static void ApplyForgeLighting()
+        {
+            // 환경광: 거의 꺼진 어두운 붉은 갈색 → 불빛이 닿는 곳만 살아난다
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(0.10f, 0.09f, 0.11f);
+            RenderSettings.ambientEquatorColor = new Color(0.07f, 0.05f, 0.045f);
+            RenderSettings.ambientGroundColor = new Color(0.03f, 0.02f, 0.02f);
+            // 안개: 방 구석이 어둠에 묻힌다
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogColor = new Color(0.035f, 0.025f, 0.02f);
+            RenderSettings.fogDensity = 0.07f;
+            RenderSettings.reflectionIntensity = 0.4f;
+
+            // 해·달빛(Directional)은 약하고 푸르게: 창틈으로 드는 밤빛
+            foreach (Light l in Object.FindObjectsByType<Light>(FindObjectsSortMode.None))
+            {
+                if (l.type != LightType.Directional) continue;
+                Undo.RecordObject(l, "Forge Lighting");
+                l.intensity = 0.12f;
+                l.color = new Color(0.55f, 0.65f, 0.9f);
+                l.shadows = LightShadows.Soft;
+            }
+
+            // 카메라 배경은 거의 검정
+            Camera cam = Camera.main;
+            if (cam != null)
+            {
+                Undo.RecordObject(cam, "Forge Lighting");
+                cam.clearFlags = CameraClearFlags.SolidColor;
+                cam.backgroundColor = new Color(0.02f, 0.015f, 0.012f);
+            }
+
+            // 화덕 불빛: 없으면 화구 앞에 만들고, DOTween 일렁임 컴포넌트를 붙인다
+            FurnaceController furnace = Object.FindAnyObjectByType<FurnaceController>();
+            if (furnace != null)
+            {
+                var so = new SerializedObject(furnace);
+                SerializedProperty lightProp = so.FindProperty("fireLight");
+                Light fire = lightProp.objectReferenceValue as Light;
+                if (fire == null)
+                {
+                    var go = new GameObject("FireLight");
+                    Undo.RegisterCreatedObjectUndo(go, "Create Fire Light");
+                    go.transform.SetParent(furnace.transform, false);
+                    go.transform.localPosition = new Vector3(0f, 0.6f, -0.7f);
+                    fire = go.AddComponent<Light>();
+                    lightProp.objectReferenceValue = fire;
+                    so.ApplyModifiedProperties();
+                }
+                Undo.RecordObject(fire, "Forge Lighting");
+                fire.type = LightType.Point;
+                fire.color = new Color(1f, 0.45f, 0.12f);
+                fire.intensity = 2.2f;
+                fire.range = 7f;
+                fire.shadows = LightShadows.Soft;
+                fire.shadowStrength = 0.85f;
+                if (fire.GetComponent<FireLightFlicker>() == null) Undo.AddComponent<FireLightFlicker>(fire.gameObject);
+                MarkDirty(furnace.gameObject);
+            }
+
+            // 모루 보조광: 작업하는 손을 비추는 약한 주황빛
+            AnvilController anvil = Object.FindAnyObjectByType<AnvilController>();
+            if (anvil != null && anvil.transform.Find("AnvilFill") == null)
+            {
+                var go = new GameObject("AnvilFill");
+                Undo.RegisterCreatedObjectUndo(go, "Create Anvil Fill");
+                go.transform.SetParent(anvil.transform, false);
+                go.transform.localPosition = new Vector3(0f, 1.6f, -0.6f);
+                Light fill = go.AddComponent<Light>();
+                fill.type = LightType.Point;
+                fill.color = new Color(1f, 0.7f, 0.45f);
+                fill.intensity = 0.6f;
+                fill.range = 3f;
+                fill.shadows = LightShadows.None;
+            }
+
+            // Bloom이 있는 볼륨 프로필 연결 (불빛·달군 검이 번지게)
+            var profile = AssetDatabase.LoadAssetAtPath<UnityEngine.Rendering.VolumeProfile>("Assets/Settings/SampleSceneProfile.asset");
+            UnityEngine.Rendering.Volume volume = Object.FindAnyObjectByType<UnityEngine.Rendering.Volume>();
+            if (volume == null && profile != null)
+            {
+                var go = new GameObject("Global Volume");
+                Undo.RegisterCreatedObjectUndo(go, "Create Volume");
+                volume = go.AddComponent<UnityEngine.Rendering.Volume>();
+                volume.isGlobal = true;
+                volume.sharedProfile = profile;
+            }
+
+            if (cam != null) EditorSceneManager.MarkSceneDirty(cam.gameObject.scene);
+            Debug.Log("[Smithy] 대장간 조명을 적용했습니다: 어두운 환경광 + 안개 + 일렁이는 화덕 불빛 + 모루 보조광. " +
+                      "Main Camera의 Rendering → Post Processing이 켜져 있어야 Bloom이 보입니다.");
+        }
+
+        // ───────── 6. 빌드 설정 ─────────
+
+        [MenuItem("Smithy/6. 빌드 설정 적용 (PC .exe)", priority = 6)]
+        public static void ApplyBuildSettings()
+        {
+            // 1) 지금 열린 씬을 빌드 목록 0번으로
+            var active = EditorSceneManager.GetActiveScene();
+            if (string.IsNullOrEmpty(active.path))
+            {
+                EditorUtility.DisplayDialog("Smithy", "씬을 먼저 저장하세요 (Ctrl+S).", "확인");
+                return;
+            }
+            var scenes = new List<EditorBuildSettingsScene> { new EditorBuildSettingsScene(active.path, true) };
+            foreach (EditorBuildSettingsScene s in EditorBuildSettings.scenes)
+                if (s.path != active.path) scenes.Add(s);
+            EditorBuildSettings.scenes = scenes.ToArray();
+
+            // 2) 플레이어 설정: 1920×1080 전체 화면(창 모드 전환 가능)
+            PlayerSettings.productName = "Shackled Anvil";
+            PlayerSettings.fullScreenMode = FullScreenMode.FullScreenWindow;
+            PlayerSettings.defaultScreenWidth = 1920;
+            PlayerSettings.defaultScreenHeight = 1080;
+            PlayerSettings.resizableWindow = true;
+            PlayerSettings.runInBackground = false;
+            PlayerSettings.visibleInBackground = true;
+
+            // 3) 코드가 Shader.Find로 찾는 셰이더가 빌드에서 빠지지 않도록 Resources에 머티리얼을 만든다
+            EnsureFolder("Assets/Resources");
+            CreateResourceMaterial("Assets/Resources/SmithyRuntimeLit.mat", "Universal Render Pipeline/Lit", m =>
+            {
+                m.EnableKeyword("_EMISSION");
+                m.SetColor("_EmissionColor", Color.black);
+                m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+            });
+            CreateResourceMaterial("Assets/Resources/SmithyParticle.mat", "Universal Render Pipeline/Particles/Unlit", m =>
+            {
+                m.SetFloat("_Surface", 1f);
+                m.SetFloat("_Blend", 0f);
+                m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                m.SetFloat("_ZWrite", 0f);
+                m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            });
+            AssetDatabase.SaveAssets();
+
+            Debug.Log($"[Smithy] 빌드 설정 적용: 씬 0번 = {active.path}, 1920×1080 전체 화면(창), Resources 머티리얼 2개 생성. " +
+                      "File → Build Profiles에서 Windows를 고르고 Build를 누르세요.");
+        }
+
+        static void CreateResourceMaterial(string path, string shaderName, System.Action<Material> setup)
+        {
+            if (AssetDatabase.LoadAssetAtPath<Material>(path) != null) return;
+            Shader shader = Shader.Find(shaderName);
+            if (shader == null)
+            {
+                Debug.LogWarning($"[Smithy] 셰이더 {shaderName}를 찾지 못해 {path}를 만들지 않았습니다.");
+                return;
+            }
+            var mat = new Material(shader);
+            setup(mat);
+            AssetDatabase.CreateAsset(mat, path);
         }
 
         static GameObject EnsureSystems()

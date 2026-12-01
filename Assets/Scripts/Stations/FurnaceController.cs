@@ -9,15 +9,18 @@ namespace Smithy
     public sealed class FurnaceController : InteractableBase
     {
         [SerializeField] Transform swordSlot;
+        [Tooltip("화덕 불빛. FireLightFlicker가 없으면 자동으로 붙여 DOTween으로 일렁이게 한다")]
         [SerializeField] Light fireLight;
-        [Tooltip("발광하는 화구 렌더러 (선택)")]
+        [Tooltip("발광하는 화구 렌더러 (예전 칸, 선택)")]
         [SerializeField] Renderer mouthRenderer;
-        [SerializeField] float lightBase = 1.2f;
-        [SerializeField] float lightBlowing = 3.5f;
+        [Tooltip("불빛에 맞춰 함께 빛날 오브젝트들 (화구, 숯, 불꽃 메쉬 등). 자식 렌더러를 모두 찾는다")]
+        [SerializeField] Transform[] glowObjects = new Transform[0];
         [SerializeField] Color fireColor = new Color(1f, 0.45f, 0.1f);
+        [Tooltip("불빛 밝기 1당 화구 발광 세기")]
+        [SerializeField] float glowPerLight = 1.2f;
 
-        static readonly MaterialPropertyBlock Block = new MaterialPropertyBlock();
-        float _light;
+        FireLightFlicker _flicker;
+        RendererGroup _glow;
 
         public SwordObject Sword { get; private set; }
         public bool Blowing { get; set; }
@@ -27,7 +30,19 @@ namespace Smithy
         void Awake()
         {
             if (swordSlot == null) swordSlot = transform;
-            _light = lightBase;
+            if (fireLight != null)
+            {
+                _flicker = fireLight.GetComponent<FireLightFlicker>();
+                if (_flicker == null) _flicker = fireLight.gameObject.AddComponent<FireLightFlicker>();
+            }
+
+            _glow = new RendererGroup();
+            if (mouthRenderer != null) _glow.Add(mouthRenderer);
+            foreach (Transform t in glowObjects)
+            {
+                if (t == null) continue;
+                foreach (Renderer r in RendererGroup.Collect(t).Renderers) _glow.Add(r);
+            }
         }
 
         void Update()
@@ -39,15 +54,13 @@ namespace Smithy
                 Sword.SetHeat(Sword.Heat + rate * Time.deltaTime);
             }
 
-            // 불빛: 풀무를 밟으면 밝아지고, 늘 조금씩 일렁인다.
-            float target = Blowing ? lightBlowing : lightBase;
-            _light = Mathf.Lerp(_light, target, 1f - Mathf.Exp(-6f * Time.deltaTime));
-            float flicker = 1f + (Mathf.PerlinNoise(Time.time * 7f, 0.3f) - 0.5f) * 0.35f;
-            if (fireLight != null) fireLight.intensity = _light * flicker;
-            if (mouthRenderer != null)
+            // 불빛은 FireLightFlicker가 DOTween으로 일렁이게 하고, 풀무를 밟으면 밝게(Boost).
+            if (_flicker != null) _flicker.SetBoost(Blowing);
+            // 화구·숯 발광은 실제 불빛 밝기를 따라간다.
+            if (_glow != null && _glow.Count > 0)
             {
-                float glow = _light * flicker * 1.5f;
-                RuntimeMaterials.Apply(mouthRenderer, Block, fireColor, fireColor * glow);
+                float level = fireLight != null ? fireLight.intensity : (Blowing ? 3f : 1.5f);
+                _glow.SetEmission(fireColor * level * glowPerLight);
             }
         }
 

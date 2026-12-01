@@ -24,7 +24,7 @@ namespace Smithy
 
         void Update()
         {
-            if (Game == null) return;
+            if (Game == null || Game.IsPaused) return;
             switch (Phase)
             {
                 case GamePhase.SettlementConfirm:

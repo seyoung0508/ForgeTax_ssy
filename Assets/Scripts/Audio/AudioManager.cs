@@ -172,6 +172,13 @@ namespace Smithy
 
         // ───────── 재생 ─────────
 
+        /// <summary>효과음 볼륨 (0~1). 일시정지 메뉴의 슬라이더가 바꾸고 PlayerPrefs에 저장한다.</summary>
+        public float SfxVolume
+        {
+            get => masterVolume;
+            set => masterVolume = Mathf.Clamp01(value);
+        }
+
         public void Play(AudioClip clip, float pitch, float volume)
         {
             if (clip == null || _sources == null) return;

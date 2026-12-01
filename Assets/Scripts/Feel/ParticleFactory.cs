@@ -29,6 +29,9 @@ namespace Smithy
             get
             {
                 if (_material != null) return _material;
+                // Smithy 메뉴 6번이 만들어 두는 머티리얼 (빌드에 셰이더 포함 보장)
+                Material fromResources = Resources.Load<Material>("SmithyParticle");
+                if (fromResources != null) return _material = fromResources;
                 Shader s = Shader.Find("Universal Render Pipeline/Particles/Unlit");
                 if (s != null)
                 {

@@ -6,9 +6,15 @@ using UnityEngine;
 namespace Smithy
 {
     /// <summary>
-    /// 검 한 자루. 상태(강화 단계, 품질, 온도, 광열 게이지)와 외형(기본 도형 모델, 달아오름, 튕김, 파괴 파편)을 함께 가진다.
-    /// 프리팹 없이 SwordObject.Create()로 기본 도형을 조립해서 만든다.
-    /// 검은 손잡이(가드) 위치가 원점이고 +X 방향으로 날이 뻗는다. 슬롯 Transform의 +X가 날 방향이 된다.
+    /// 검 한 자루. 상태(강화 단계, 품질, 온도, 광열 게이지)와 외형(모델, 달아오름, 튕김, 파괴 파편)을 함께 가진다.
+    ///
+    /// 외형은 두 가지 방식:
+    ///  - 기본 도형: 등급(SwordTier)에 모델 프리팹이 없으면 Cube·Cylinder·Sphere로 조립한다.
+    ///  - 외부 모델: SwordTier.modelPrefab에 넣은 프리팹을 자식으로 붙인다. 프리팹 안의 콜라이더는 지우고,
+    ///    모든 MeshRenderer를 찾아 달아오름·번쩍임을 입힌다 (텍스처와 원래 색은 보존).
+    ///    달아오르는 부분은 SwordGlowPart가 붙은 메쉬 → 이름에 "blade"가 든 메쉬 → 전체 순서로 정한다.
+    ///
+    /// 검은 손잡이(가드) 위치가 원점이고 +X 방향으로 날이 뻗는다. 모델도 이 방향에 맞춘다 (SwordTier의 오프셋·회전으로 보정 가능).
     /// </summary>
     public sealed class SwordObject : MonoBehaviour
     {
@@ -16,9 +22,16 @@ namespace Smithy
         static readonly MaterialPropertyBlock Block = new MaterialPropertyBlock();
 
         BalanceConfig _cfg;
-        Transform _model;
+        Transform _model;              // 튕김 연출이 걸리는 부모
+        Transform _primitiveRoot;      // 기본 도형 모음
         Renderer _blade, _tip, _guard, _grip, _pommel;
+        GameObject _modelInstance;     // 외부 모델 (있을 때)
         BoxCollider _collider;
+
+        readonly List<Renderer> _allParts = new List<Renderer>();
+        readonly List<Renderer> _glowParts = new List<Renderer>();
+        readonly Dictionary<Renderer, Color> _baseColors = new Dictionary<Renderer, Color>();
+
         int _shownTier = -1;
         float _shownHeat = -1f;
         Tween _flash;
@@ -44,6 +57,7 @@ namespace Smithy
         public SwordTier Tier => _cfg != null ? _cfg.TierFor(Level) : null;
         public string DisplayName => $"+{Level} {(Tier != null ? Tier.name : "검")}";
         public HeatZone Zone => _cfg != null ? _cfg.ZoneOf(Heat) : HeatZone.Cold;
+        public bool UsesModel => _modelInstance != null;
 
         /// <summary>유물 보정 전 가치. 실제 거래·정산 가치는 GameLoopManager.ValueOf()를 쓴다.</summary>
         public long BaseValue => _cfg != null ? (long)Math.Round(_cfg.SwordValue(Level, Quality) * (double)ValueMultiplier) : 0;
@@ -70,11 +84,13 @@ namespace Smithy
 
             _model = new GameObject("Model").transform;
             _model.SetParent(transform, false);
-            _blade = RuntimeMaterials.Primitive(PrimitiveType.Cube, "Blade", _model).GetComponent<Renderer>();
-            _tip = RuntimeMaterials.Primitive(PrimitiveType.Cube, "Tip", _model).GetComponent<Renderer>();
-            _guard = RuntimeMaterials.Primitive(PrimitiveType.Cube, "Guard", _model).GetComponent<Renderer>();
-            _grip = RuntimeMaterials.Primitive(PrimitiveType.Cylinder, "Grip", _model).GetComponent<Renderer>();
-            _pommel = RuntimeMaterials.Primitive(PrimitiveType.Sphere, "Pommel", _model).GetComponent<Renderer>();
+            _primitiveRoot = new GameObject("Primitive").transform;
+            _primitiveRoot.SetParent(_model, false);
+            _blade = RuntimeMaterials.Primitive(PrimitiveType.Cube, "Blade", _primitiveRoot).GetComponent<Renderer>();
+            _tip = RuntimeMaterials.Primitive(PrimitiveType.Cube, "Tip", _primitiveRoot).GetComponent<Renderer>();
+            _guard = RuntimeMaterials.Primitive(PrimitiveType.Cube, "Guard", _primitiveRoot).GetComponent<Renderer>();
+            _grip = RuntimeMaterials.Primitive(PrimitiveType.Cylinder, "Grip", _primitiveRoot).GetComponent<Renderer>();
+            _pommel = RuntimeMaterials.Primitive(PrimitiveType.Sphere, "Pommel", _primitiveRoot).GetComponent<Renderer>();
 
             // 슬롯에 놓인 검을 클릭하면 이 콜라이더에 맞고, GetComponentInParent로 슬롯의 작업대를 찾는다.
             _collider = gameObject.AddComponent<BoxCollider>();
@@ -106,7 +122,7 @@ namespace Smithy
             if (Mathf.Approximately(v, Heat)) return;
             bool zoneChanged = _cfg != null && _cfg.ZoneOf(v) != _cfg.ZoneOf(Heat);
             Heat = v;
-            // 매 프레임 이벤트를 쏘지 않도록 구간이 바뀌거나 정수 단위가 바뀔 때만 알린다.
+            // 매 프레임 이벤트를 쏘지 않도록 구간이 바뀌거나 5의 배수를 지날 때만 알린다.
             if (zoneChanged || Mathf.FloorToInt(v) % 5 == 0) Changed?.Invoke(this);
         }
 
@@ -179,6 +195,7 @@ namespace Smithy
             _model.DOKill(true);
             _model.localScale = Vector3.one;
             _model.localPosition = Vector3.zero;
+            _model.localRotation = Quaternion.identity;
 
             float k;
             switch (outcome)
@@ -204,23 +221,49 @@ namespace Smithy
             }
         }
 
+        /// <summary>
+        /// 히트 플래시: 검 전체가 순간 하얗게 번쩍였다가 원래 색으로 돌아온다.
+        /// </summary>
+        public void PlayHitFlash(Color flashColor, float intensity, float duration)
+        {
+            _flash?.Kill();
+            float k = 1f;
+            _flash = DOTween.To(() => k, v =>
+                {
+                    k = v;
+                    Color heat = CurrentHeatEmission();
+                    foreach (Renderer r in _allParts)
+                    {
+                        if (r == null) continue;
+                        Color rest = _glowParts.Contains(r) ? heat : Color.black;
+                        RendererGroup.SetColors(r, Color.Lerp(BaseOf(r), Color.white, k), Color.Lerp(rest, flashColor * intensity, k));
+                    }
+                }, 0f, duration)
+                .SetEase(Ease.InQuad)
+                .SetLink(gameObject)
+                .OnComplete(RestoreColors);
+        }
+
         /// <summary>파괴: 파편으로 흩어지고 검 오브젝트는 사라진다.</summary>
         public void Shatter(Vector3 impactPoint, bool whiteFlash = false)
         {
             transform.DOKill();
             _model.DOKill();
 
-            SwordTier tier = Tier;
-            Color baseColor = tier != null ? tier.bladeColor : Color.gray;
+            Renderer glow = _glowParts.Count > 0 ? _glowParts[0] : null;
+            Color baseColor = glow != null ? BaseOf(glow) : Color.gray;
             Color emission = CurrentHeatEmission();
-            float length = tier != null ? tier.bladeLength : 0.6f;
+
+            // 파편이 흩어질 범위 = 검 콜라이더 길이
+            float minX = _collider.center.x - _collider.size.x * 0.5f;
+            float maxX = _collider.center.x + _collider.size.x * 0.5f;
 
             const int shardCount = 11;
             for (int i = 0; i < shardCount; i++)
             {
                 GameObject shard = RuntimeMaterials.Primitive(PrimitiveType.Cube, "Shard", null, keepCollider: true);
                 Transform t = shard.transform;
-                float along = Mathf.Lerp(-0.15f, length, i / (float)(shardCount - 1));
+                float along = Mathf.Lerp(minX, maxX, i / (float)(shardCount - 1));
                 t.position = transform.TransformPoint(new Vector3(along, 0f, 0f));
                 t.rotation = transform.rotation * Quaternion.Euler(0f, UnityEngine.Random.Range(-30f, 30f), 0f);
                 t.localScale = new Vector3(UnityEngine.Random.Range(0.04f, 0.09f), 0.012f, UnityEngine.Random.Range(0.03f, 0.05f));
@@ -232,10 +275,10 @@ namespace Smithy
                     float k = 1f;
                     var block = new MaterialPropertyBlock();
                     DOTween.To(() => k, v =>
-                        {
-                            k = v;
-                            RuntimeMaterials.Apply(shardRenderer, block, Color.Lerp(baseColor, Color.white, k), Color.Lerp(emission, Color.white * 4f, k));
-                        }, 0f, 0.25f).SetLink(shard);
+                    {
+                        k = v;
+                        RuntimeMaterials.Apply(shardRenderer, block, Color.Lerp(baseColor, Color.white, k), Color.Lerp(emission, Color.white * 4f, k));
+                    }, 0f, 0.25f).SetLink(shard);
                 }
 
                 var rb = shard.AddComponent<Rigidbody>();
@@ -252,7 +295,9 @@ namespace Smithy
             Destroy(gameObject);
         }
 
-        /// <summary>등급에 맞춰 날 길이·폭·색을 바꾼다. 등급이 오를 때는 살짝 커졌다 돌아온다.</summary>
+        // ───────── 외형 구성 ─────────
+
+        /// <summary>등급에 맞춰 외형을 바꾼다 (모델 프리팹 또는 기본 도형). 등급이 오를 때는 살짝 커졌다 돌아온다.</summary>
         void ApplyTierVisual(bool force)
         {
             int tierIndex = TierIndex;
@@ -261,6 +306,35 @@ namespace Smithy
             _shownTier = tierIndex;
 
             SwordTier tier = Tier ?? new SwordTier();
+            _flash?.Kill();
+            _allParts.Clear();
+            _glowParts.Clear();
+            _baseColors.Clear();
+
+            if (_modelInstance != null)
+            {
+                Destroy(_modelInstance);
+                _modelInstance = null;
+            }
+
+            if (tier.modelPrefab != null) BuildModel(tier);
+            else BuildPrimitive(tier);
+
+            FitCollider(tier);
+            _shownHeat = -1f; // 날 색을 다시 칠하도록
+
+            if (upgraded)
+            {
+                _model.DOKill(true);
+                _model.localScale = Vector3.one;
+                _model.DOPunchScale(Vector3.one * 0.35f, 0.5f, 6, 0.4f).SetLink(gameObject);
+                FlashEmission(tier.bladeColor * 4f, 0.5f);
+            }
+        }
+
+        void BuildPrimitive(SwordTier tier)
+        {
+            _primitiveRoot.gameObject.SetActive(true);
             float len = tier.bladeLength;
             float w = tier.bladeWidth;
             const float thick = 0.012f;
@@ -284,22 +358,76 @@ namespace Smithy
             _pommel.transform.localPosition = new Vector3(-0.2f, 0f, 0f);
             _pommel.transform.localScale = Vector3.one * 0.045f;
 
-            float total = len + 0.25f;
-            _collider.center = new Vector3((len + 0.02f - 0.23f) * 0.5f, 0f, 0f);
-            _collider.size = new Vector3(total + 0.05f, 0.06f, Mathf.Max(tier.guardWidth, 0.08f));
+            AddPart(_blade, tier.bladeColor, glow: true);
+            AddPart(_tip, tier.bladeColor, glow: true);
+            AddPart(_guard, tier.guardColor, glow: false);
+            AddPart(_grip, tier.gripColor, glow: false);
+            AddPart(_pommel, tier.guardColor, glow: false);
 
             RuntimeMaterials.Apply(_guard, Block, tier.guardColor, Color.black);
             RuntimeMaterials.Apply(_grip, Block, tier.gripColor, Color.black);
             RuntimeMaterials.Apply(_pommel, Block, tier.guardColor, Color.black);
-            _shownHeat = -1f; // 날 색을 다시 칠하도록
+        }
 
-            if (upgraded)
+        void BuildModel(SwordTier tier)
+        {
+            _primitiveRoot.gameObject.SetActive(false);
+            _modelInstance = Instantiate(tier.modelPrefab, _model);
+            _modelInstance.name = $"Model ({tier.name})";
+            Transform mt = _modelInstance.transform;
+            mt.localPosition = tier.modelOffset;
+            mt.localRotation = Quaternion.Euler(tier.modelEuler);
+            mt.localScale = tier.modelPrefab.transform.localScale * Mathf.Max(0.0001f, tier.modelScale);
+
+            // 모델 안 콜라이더는 지운다: 클릭은 검 루트의 BoxCollider 하나로 받는다.
+            foreach (Collider c in _modelInstance.GetComponentsInChildren<Collider>(true)) Destroy(c);
+            foreach (Rigidbody rb in _modelInstance.GetComponentsInChildren<Rigidbody>(true)) Destroy(rb);
+            _modelInstance.layer = gameObject.layer;
+            foreach (Transform t in _modelInstance.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = gameObject.layer;
+
+            RendererGroup group = RendererGroup.Collect(_modelInstance.transform, enableEmission: true, skipNestedSwords: false);
+            var marked = new List<Renderer>();
+            var named = new List<Renderer>();
+            foreach (Renderer r in group.Renderers)
             {
-                _model.DOKill(true);
-                _model.localScale = Vector3.one;
-                _model.DOPunchScale(Vector3.one * 0.35f, 0.5f, 6, 0.4f).SetLink(gameObject);
-                FlashEmission(tier.bladeColor * 4f, 0.5f);
+                if (r.GetComponentInParent<SwordGlowPart>() != null) marked.Add(r);
+                else if (r.name.ToLowerInvariant().Contains("blade")) named.Add(r);
             }
+            List<Renderer> glow = marked.Count > 0 ? marked : named.Count > 0 ? named : null;
+
+            foreach (Renderer r in group.Renderers)
+            {
+                bool isGlow = glow == null || glow.Contains(r);
+                AddPart(r, group.BaseColorOf(r), isGlow);
+            }
+        }
+
+        void AddPart(Renderer r, Color baseColor, bool glow)
+        {
+            if (r == null) return;
+            _allParts.Add(r);
+            _baseColors[r] = baseColor;
+            if (glow) _glowParts.Add(r);
+        }
+
+        Color BaseOf(Renderer r) => r != null && _baseColors.TryGetValue(r, out Color c) ? c : Color.white;
+
+        void FitCollider(SwordTier tier)
+        {
+            if (UsesModel)
+            {
+                var group = new RendererGroup();
+                foreach (Renderer r in _allParts) group.Add(r, enableEmission: false);
+                if (group.TryGetLocalBounds(transform, out Bounds b))
+                {
+                    _collider.center = b.center;
+                    _collider.size = Vector3.Max(b.size + Vector3.one * 0.02f, new Vector3(0.1f, 0.05f, 0.08f));
+                    return;
+                }
+            }
+            float len = tier.bladeLength;
+            _collider.center = new Vector3((len + 0.02f - 0.23f) * 0.5f, 0f, 0f);
+            _collider.size = new Vector3(len + 0.3f, 0.06f, Mathf.Max(tier.guardWidth, 0.08f));
         }
 
         Color CurrentHeatEmission()
@@ -317,45 +445,35 @@ namespace Smithy
             if (!force && Mathf.Approximately(shown, _shownHeat)) return;
             _shownHeat = shown;
 
-            Color baseColor = Tier != null ? Tier.bladeColor : Color.gray;
             Color emission = Color.black;
+            Color heatTint = Color.black;
+            float t = shown / 100f;
             if (_cfg != null)
             {
-                float t = shown / 100f;
                 emission = _cfg.heatGradient.Evaluate(t) * _cfg.heatIntensity.Evaluate(t);
-                // 달아오를수록 쇠 색도 붉게 물든다
-                baseColor = Color.Lerp(baseColor, _cfg.heatGradient.Evaluate(t), Mathf.Clamp01(t * 1.2f) * 0.6f);
+                heatTint = _cfg.heatGradient.Evaluate(t);
             }
-            RuntimeMaterials.Apply(_blade, Block, baseColor, emission);
-            RuntimeMaterials.Apply(_tip, Block, baseColor, emission);
-        }
 
-        /// <summary>
-        /// 히트 플래시: 검 전체(날·가드·손잡이)가 순간 하얗게 번쩍였다가 원래 색으로 돌아온다.
-        /// </summary>
-        public void PlayHitFlash(Color flashColor, float intensity, float duration)
-        {
-            _flash?.Kill();
-            SwordTier tier = Tier ?? new SwordTier();
-            Renderer[] parts = { _blade, _tip, _guard, _grip, _pommel };
-            Color[] bases = { tier.bladeColor, tier.bladeColor, tier.guardColor, tier.gripColor, tier.guardColor };
-            float k = 1f;
-            _flash = DOTween.To(() => k, v =>
+            foreach (Renderer r in _glowParts)
+            {
+                if (r == null) continue;
+                if (UsesModel)
                 {
-                    k = v;
-                    Color heat = CurrentHeatEmission();
-                    for (int i = 0; i < parts.Length; i++)
-                    {
-                        bool blade = i < 2;
-                        Color e = Color.Lerp(blade ? heat : Color.black, flashColor * intensity, k);
-                        RuntimeMaterials.Apply(parts[i], Block, Color.Lerp(bases[i], Color.white, k), e);
-                    }
-                }, 0f, duration)
-                .SetEase(Ease.InQuad)
-                .SetLink(gameObject)
-                .OnComplete(() => _shownHeat = -1f);
+                    // 외부 모델: 텍스처·원래 색은 두고 발광만 바꾼다
+                    r.GetPropertyBlock(Block);
+                    Block.SetColor(RendererGroup.EmissionColorId, emission);
+                    r.SetPropertyBlock(Block);
+                }
+                else
+                {
+                    // 기본 도형: 달아오를수록 쇠 색도 붉게 물든다
+                    Color b = Color.Lerp(BaseOf(r), heatTint, Mathf.Clamp01(t * 1.2f) * 0.6f);
+                    RendererGroup.SetColors(r, b, emission);
+                }
+            }
         }
 
+        /// <summary>날(달아오르는 부분)만 잠깐 특정 색으로 빛났다가 원래대로.</summary>
         void FlashEmission(Color flash, float duration)
         {
             float k = 1f;
@@ -363,13 +481,36 @@ namespace Smithy
             _flash = DOTween.To(() => k, v =>
                 {
                     k = v;
-                    Color baseColor = Tier != null ? Tier.bladeColor : Color.gray;
                     Color e = Color.Lerp(CurrentHeatEmission(), flash, k);
-                    RuntimeMaterials.Apply(_blade, Block, baseColor, e);
-                    RuntimeMaterials.Apply(_tip, Block, baseColor, e);
+                    foreach (Renderer r in _glowParts)
+                    {
+                        if (r == null) continue;
+                        r.GetPropertyBlock(Block);
+                        Block.SetColor(RendererGroup.EmissionColorId, e);
+                        r.SetPropertyBlock(Block);
+                    }
                 }, 0f, duration)
                 .SetLink(gameObject)
-                .OnComplete(() => _shownHeat = -1f);
+                .OnComplete(RestoreColors);
+        }
+
+        /// <summary>번쩍임이 끝나면 원래 색으로 되돌린다.</summary>
+        void RestoreColors()
+        {
+            foreach (Renderer r in _allParts)
+            {
+                if (r == null) continue;
+                if (UsesModel)
+                {
+                    Block.Clear();
+                    r.SetPropertyBlock(Block); // 덮어쓴 값 제거 → 머티리얼 원래 색
+                }
+                else
+                {
+                    RendererGroup.SetColors(r, BaseOf(r), Color.black);
+                }
+            }
+            _shownHeat = -1f; // 다음 프레임에 날 발광을 다시 칠함
         }
     }
 }

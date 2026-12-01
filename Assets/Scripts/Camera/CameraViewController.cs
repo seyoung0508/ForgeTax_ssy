@@ -45,7 +45,11 @@ namespace Smithy
                 shakePivot = targetCamera.transform.parent;
         }
 
-        void Start() => SnapTo(startView);
+        // 다른 스크립트가 시작하자마자 카메라를 옮겼다면(타이틀 화면 등) 덮어쓰지 않는다.
+        void Start()
+        {
+            if (!IsTransitioning) SnapTo(startView);
+        }
 
         void Update()
         {

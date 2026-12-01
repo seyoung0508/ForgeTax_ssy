@@ -22,6 +22,10 @@ namespace Smithy
         [Tooltip("0이면 매번 무작위")]
         [SerializeField] int seed;
 
+        [Header("시작")]
+        [Tooltip("켜면 타이틀 화면에서 시작. 끄면 바로 1일차부터 (빠른 테스트용)")]
+        [SerializeField] bool showTitleScreen = true;
+
         [Header("씬 참조 (비워 두면 자동으로 찾음)")]
         [SerializeField] CameraViewController views;
         [SerializeField] PlayerInteraction player;
@@ -32,6 +36,9 @@ namespace Smithy
         [SerializeField] EndgameManager endgame;
         [SerializeField] GameFeelManager feel;
         [SerializeField] AudioManager audioManager;
+        [SerializeField] TitleMenu titleMenu;
+        [SerializeField] PauseMenu pauseMenu;
+        [SerializeField] TutorialGuide tutorialGuide;
 
         public BalanceConfig Balance => balance;
         public CameraViewController Views => views;
@@ -43,13 +50,16 @@ namespace Smithy
         public EndgameManager Endgame => endgame;
         public GameFeelManager Feel => feel;
         public AudioManager Audio => audioManager;
+        public TitleMenu Title => titleMenu;
+        public PauseMenu Pause => pauseMenu;
+        public bool IsPaused { get; private set; }
         public System.Random Rng { get; private set; }
 
         // ───────── 자주 쓰는 값 (하위 매니저로 전달) ─────────
 
         public GamePhase Phase => dayCycle != null ? dayCycle.Phase : GamePhase.Work;
         /// <summary>자유 행동(제련·거래·이동)이 가능한 단계: 평소 일과 + 마지막 밤.</summary>
-        public bool IsFreePlay => Phase == GamePhase.Work || Phase == GamePhase.FinalForge;
+        public bool IsFreePlay => !IsPaused && (Phase == GamePhase.Work || Phase == GamePhase.FinalForge);
         public bool InputLocked => !IsFreePlay;
         public int Day => dayCycle != null ? dayCycle.Day : 1;
         public int Coal => dayCycle != null ? dayCycle.Coal : 0;
@@ -75,6 +85,7 @@ namespace Smithy
         public event Action<StrikeResult> StrikeHappened;
         public event Action<SettlementResult> Settled;
         public event Action<SwordObject> SwordFinished;
+        public event Action<bool> PausedChanged;
 
         // ───────── 수명 주기 ─────────
 
@@ -101,6 +112,9 @@ namespace Smithy
             if (endgame == null) endgame = FindOrAdd<EndgameManager>();
             if (feel == null) feel = FindOrAdd<GameFeelManager>();
             if (audioManager == null) audioManager = FindOrAdd<AudioManager>();
+            if (titleMenu == null && showTitleScreen) titleMenu = FindOrAdd<TitleMenu>();
+            if (pauseMenu == null) pauseMenu = FindOrAdd<PauseMenu>();
+            if (tutorialGuide == null) tutorialGuide = FindOrAdd<TutorialGuide>();
 
             if (views == null) Debug.LogError("CameraViewController가 씬에 없습니다 (CameraRig에 붙이세요).", this);
             if (player == null) Debug.LogError("PlayerInteraction이 씬에 없습니다 (Main Camera에 붙이세요).", this);
@@ -115,7 +129,8 @@ namespace Smithy
         void Start()
         {
             if (Instance != this) return;
-            dayCycle.StartRun();
+            if (showTitleScreen && titleMenu != null) ShowTitle();
+            else dayCycle.StartRun();
         }
 
         void OnDestroy()
@@ -127,13 +142,54 @@ namespace Smithy
         /// <summary>씬을 다시 불러오지 않고 1일차부터 다시. 씬에 남은 검은 모두 지운다.</summary>
         public void RestartRun()
         {
+            SetPaused(false);
+            CleanupWorld();
+            if (titleMenu != null) titleMenu.Hide();
+            dayCycle.StartRun();
+        }
+
+        /// <summary>타이틀 화면의 '게임 시작'.</summary>
+        public void StartNewGame() => RestartRun();
+
+        /// <summary>타이틀 화면으로 (일시정지 메뉴의 '타이틀로').</summary>
+        public void ShowTitle()
+        {
+            SetPaused(false);
+            CleanupWorld();
+            if (endgame != null) endgame.ResetEndgame();
+            dayCycle.SetPhase(GamePhase.Title);
+            if (titleMenu != null) titleMenu.Show();
+        }
+
+        void CleanupWorld()
+        {
             HitStop.Reset();
             foreach (SwordSlotStation st in FindObjectsByType<SwordSlotStation>(FindObjectsSortMode.None)) st.TakeAll();
             foreach (SwordObject s in FindObjectsByType<SwordObject>(FindObjectsSortMode.None)) Destroy(s.gameObject);
             // 모루·화덕·손의 검 참조는 파괴된 오브젝트가 되어 Unity의 null 비교에서 null로 취급된다.
             if (views != null) views.Locked = false;
             Rng = seed != 0 ? new System.Random(seed) : new System.Random();
-            dayCycle.StartRun();
+        }
+
+        /// <summary>일시정지: 시간 0, 소리 멈춤, 입력 잠금. 카메라·UI 트윈(unscaled)은 계속 움직인다.</summary>
+        public void SetPaused(bool paused)
+        {
+            if (IsPaused == paused) return;
+            IsPaused = paused;
+            HitStop.SetPaused(paused);
+            AudioListener.pause = paused;
+            PausedChanged?.Invoke(paused);
+            StateChanged?.Invoke();
+        }
+
+        /// <summary>게임 종료 (에디터에서는 플레이 모드 종료).</summary>
+        public static void QuitGame()
+        {
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
         }
 
         // ───────── 알림 (하위 매니저와 작업대가 호출) ─────────

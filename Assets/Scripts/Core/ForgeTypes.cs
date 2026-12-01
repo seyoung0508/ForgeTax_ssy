@@ -41,6 +41,7 @@ namespace Smithy
 
     public enum GamePhase
     {
+        Title,             // 타이틀 화면 (메인 메뉴)
         Work,              // 자유 행동
         SettlementConfirm, // 종을 울린 뒤 확인 창
         Settling,          // 징세관이 검을 걷어 가는 연출 중

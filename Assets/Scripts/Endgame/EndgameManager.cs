@@ -104,7 +104,7 @@ namespace Smithy
 
         void Update()
         {
-            if (Game == null) return;
+            if (Game == null || Game.IsPaused) return;
             if (Game.Phase == GamePhase.Duel && !_fastForward && (GameInput.PrimaryDown || GameInput.Confirm))
             {
                 _fastForward = true;
@@ -415,11 +415,11 @@ namespace Smithy
                 rb.AddTorque(Random.insideUnitSphere * 3f, ForceMode.Impulse);
             }
 
-            yield return new WaitForSecondsRealtime(1.6f);
+            yield return Wait(1.6f);
             Time.timeScale = 1f;
             _ui.HideDuel();
             _ui.Banner("족쇄를 끊었다", "드워프의 망치가 영주를 꺾었다", 2.2f);
-            yield return new WaitForSecondsRealtime(3.2f);
+            yield return Wait(3.2f);
 
             ShowEnding(true);
         }
@@ -439,9 +439,9 @@ namespace Smithy
                 rig.DORotateQuaternion(rig.rotation * Quaternion.Euler(-10f, 0f, 70f), 1.4f).SetEase(Ease.InQuad).SetUpdate(true);
             }
             _ui.FadeTo(new Color(0.35f, 0f, 0f), 0.75f, 1.8f);
-            yield return new WaitForSecondsRealtime(2.2f);
+            yield return Wait(2.2f);
             _ui.HideDuel();
-            yield return new WaitForSecondsRealtime(0.4f);
+            yield return Wait(0.4f);
 
             ShowEnding(false);
         }
@@ -619,7 +619,8 @@ namespace Smithy
             float t = 0f;
             while (t < seconds)
             {
-                t += Time.unscaledDeltaTime * (_fastForward ? 2.5f : 1f);
+                // 일시정지 중에는 기다리는 시간도 멈춘다
+                if (Game == null || !Game.IsPaused) t += Time.unscaledDeltaTime * (_fastForward ? 2.5f : 1f);
                 yield return null;
             }
         }
