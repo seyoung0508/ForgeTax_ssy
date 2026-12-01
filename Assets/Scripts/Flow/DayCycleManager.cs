@@ -80,7 +80,20 @@ namespace Smithy
                 return;
             }
             _bonusCoalNextDay = result.BonusCoal;
-            SetPhase(result.IsLastDay ? GamePhase.Victory : GamePhase.SettlementResult);
+            if (result.IsLastDay)
+            {
+                if (Game.Endgame != null) Game.Endgame.BeginFinalForge(result);
+                else SetPhase(GamePhase.Victory);
+                return;
+            }
+            SetPhase(GamePhase.SettlementResult);
+        }
+
+        /// <summary>마지막 밤 등 특별히 석탄을 줄 때.</summary>
+        public void AddCoal(int amount)
+        {
+            Coal = Mathf.Max(0, Coal + amount);
+            Game.NotifyStateChanged();
         }
 
         public void SetPhase(GamePhase phase)
@@ -93,7 +106,7 @@ namespace Smithy
 
         public bool TryUseCoal()
         {
-            if (Phase != GamePhase.Work || Coal <= 0) return false;
+            if (!Game.IsFreePlay || Coal <= 0) return false;
             Coal--;
             Game.NotifyStateChanged();
             return true;

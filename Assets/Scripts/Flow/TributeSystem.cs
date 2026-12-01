@@ -23,6 +23,8 @@ namespace Smithy
         Sequence _sequence;
 
         public SwordSlotStation Altar => altar;
+        public Transform TaxCollector => taxCollector;
+        public Transform CollectPoint => collectPoint;
         public SettlementResult LastResult => _last;
 
         GameLoopManager Game => GameLoopManager.Instance;
@@ -52,6 +54,12 @@ namespace Smithy
         /// <summary>종을 울렸을 때. 상납 뷰로 옮기고 확인 창을 띄운다.</summary>
         public void RequestSettlement()
         {
+            // 마지막 밤에 종을 치면 정산 대신 결전이 시작된다.
+            if (Game.Phase == GamePhase.FinalForge && Game.Endgame != null)
+            {
+                Game.Endgame.RequestDuel();
+                return;
+            }
             if (Game.Phase != GamePhase.Work) return;
             if (Game.Anvil != null && Game.Anvil.InFrenzy)
             {

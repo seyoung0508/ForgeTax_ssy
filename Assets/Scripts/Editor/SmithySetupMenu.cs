@@ -11,6 +11,7 @@ namespace Smithy.EditorTools
     ///  1. 샘플 유물 에셋 만들기     — Assets/Data/Relics에 RelicData 12개 생성 + 씬의 RelicManager에 연결
     ///  2. BalanceConfig 에셋 만들기 — Assets/Data/BalanceConfig.asset 생성 + GameLoopManager에 연결
     ///  3. 자판기·상납대·종 배치     — 기본 도형으로 상점·상납 구역을 만들고 컴포넌트를 모두 연결
+    ///  4. 타격감·사운드·결전 매니저 — Systems에 GameFeelManager · AudioManager · EndgameManager 추가
     /// </summary>
     public static class SmithySetupMenu
     {
@@ -102,6 +103,20 @@ namespace Smithy.EditorTools
             Selection.activeGameObject = machine;
             EditorSceneManager.MarkSceneDirty(machine.scene);
             Debug.Log("[Smithy] 자판기·상납대·종을 배치했습니다. 씬을 저장한 뒤 ▶ 플레이하세요.");
+        }
+
+        // ───────── 4. 타격감 · 사운드 · 결전 ─────────
+
+        [MenuItem("Smithy/4. 타격감·사운드·결전 매니저 추가", priority = 4)]
+        public static void AddFeelAudioEndgame()
+        {
+            GameObject systems = EnsureSystems();
+            if (Object.FindAnyObjectByType<GameFeelManager>() == null) Undo.AddComponent<GameFeelManager>(systems);
+            if (Object.FindAnyObjectByType<AudioManager>() == null) Undo.AddComponent<AudioManager>(systems);
+            if (Object.FindAnyObjectByType<EndgameManager>() == null) Undo.AddComponent<EndgameManager>(systems);
+            MarkDirty(systems);
+            Selection.activeGameObject = systems;
+            Debug.Log("[Smithy] Systems에 GameFeelManager · AudioManager · EndgameManager를 붙였습니다. 파티클 프리팹·효과음은 비워 두면 기본값을 씁니다.", systems);
         }
 
         static GameObject EnsureSystems()

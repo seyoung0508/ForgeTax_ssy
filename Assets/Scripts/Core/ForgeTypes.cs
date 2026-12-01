@@ -45,8 +45,11 @@ namespace Smithy
         SettlementConfirm, // 종을 울린 뒤 확인 창
         Settling,          // 징세관이 검을 걷어 가는 연출 중
         SettlementResult,  // 통과 결과 창 (다음 날 버튼)
-        Victory,           // 마지막 날까지 통과 (결전은 다음 단계에서 구현)
-        GameOver           // 할당량 미달
+        Victory,           // 마지막 날까지 통과 (EndgameManager가 없을 때만)
+        GameOver,          // 할당량 미달
+        FinalForge,        // 마지막 날 통과 후: 결전용 검을 만드는 마지막 밤 (자유 행동 가능)
+        Duel,              // 영주와 결전 연출 중
+        Ending             // 결전 결과와 엔딩 크레딧
     }
 
     /// <summary>판정별 확률(%). 다섯 값의 합은 100.</summary>
@@ -98,6 +101,7 @@ namespace Smithy
         public bool TierChanged;
         public string TierName;
         public long ValueAfter;
+        public int Combo;           // 이 검에서 손상·파괴 없이 이어진 타격 수 (광열 중엔 빠르게 오른다)
     }
 
     public struct SettlementResult

@@ -26,6 +26,7 @@ namespace Smithy
         static readonly Color ButtonAltColor = new Color(0.32f, 0.28f, 0.26f);
 
         RectTransform _root;
+        CanvasGroup _rootGroup;
         TextMeshProUGUI _dayText, _quotaText, _resourceText, _viewText, _relicText, _hintText;
         GameObject _anvilPanel;
         TextMeshProUGUI _anvilTitle, _anvilStats, _anvilChances;
@@ -102,7 +103,9 @@ namespace Smithy
             long total = _game.TributeTotal;
             long quota = _game.Quota;
             string color = total >= quota ? "#8FE38F" : "#FFC24D";
-            _quotaText.text = $"상납대 <color={color}><b>{total:N0}</b></color> / 할당량 {quota:N0}";
+            _quotaText.text = _game.Phase == GamePhase.FinalForge
+                ? "<color=#FF9A5A><b>마지막 밤</b></color> — 결전용 검을 상납대에 올리고 종을 치세요"
+                : $"상납대 <color={color}><b>{total:N0}</b></color> / 할당량 {quota:N0}";
             _resourceText.text = $"석탄 {_game.Coal}";
 
             if (_game.Views != null)
@@ -201,6 +204,11 @@ namespace Smithy
 
         void OnPhaseChanged(GamePhase phase)
         {
+            // 결전과 엔딩은 EndgameUI가 화면을 맡는다
+            bool endgameScreen = phase == GamePhase.Duel || phase == GamePhase.Ending;
+            _rootGroup.alpha = endgameScreen ? 0f : 1f;
+            _rootGroup.blocksRaycasts = !endgameScreen;
+
             _confirmPanel.SetActive(phase == GamePhase.SettlementConfirm);
             _resultPanel.SetActive(phase == GamePhase.SettlementResult);
             _endPanel.SetActive(phase == GamePhase.GameOver || phase == GamePhase.Victory);
@@ -331,6 +339,7 @@ namespace Smithy
             scaler.referenceResolution = new Vector2(1920, 1080);
             scaler.matchWidthOrHeight = 0.5f;
             _root = (RectTransform)canvasGo.transform;
+            _rootGroup = canvasGo.AddComponent<CanvasGroup>();
 
             // 왼쪽 위: 일차, 할당량, 석탄
             RectTransform info = Panel(_root, "Info", new Vector2(0, 1), new Vector2(0, 1), new Vector2(24, -24), new Vector2(560, 150), new Vector2(0, 1));

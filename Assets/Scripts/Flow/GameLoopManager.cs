@@ -29,6 +29,9 @@ namespace Smithy
         [SerializeField] DayCycleManager dayCycle;
         [SerializeField] TributeSystem tribute;
         [SerializeField] RelicManager relics;
+        [SerializeField] EndgameManager endgame;
+        [SerializeField] GameFeelManager feel;
+        [SerializeField] AudioManager audioManager;
 
         public BalanceConfig Balance => balance;
         public CameraViewController Views => views;
@@ -37,12 +40,17 @@ namespace Smithy
         public DayCycleManager Days => dayCycle;
         public TributeSystem Tribute => tribute;
         public RelicManager Relics => relics;
+        public EndgameManager Endgame => endgame;
+        public GameFeelManager Feel => feel;
+        public AudioManager Audio => audioManager;
         public System.Random Rng { get; private set; }
 
         // ───────── 자주 쓰는 값 (하위 매니저로 전달) ─────────
 
         public GamePhase Phase => dayCycle != null ? dayCycle.Phase : GamePhase.Work;
-        public bool InputLocked => Phase != GamePhase.Work;
+        /// <summary>자유 행동(제련·거래·이동)이 가능한 단계: 평소 일과 + 마지막 밤.</summary>
+        public bool IsFreePlay => Phase == GamePhase.Work || Phase == GamePhase.FinalForge;
+        public bool InputLocked => !IsFreePlay;
         public int Day => dayCycle != null ? dayCycle.Day : 1;
         public int Coal => dayCycle != null ? dayCycle.Coal : 0;
         public long Quota => dayCycle != null ? dayCycle.Quota : 0;
@@ -66,6 +74,7 @@ namespace Smithy
         public event Action<string> ToastRaised;
         public event Action<StrikeResult> StrikeHappened;
         public event Action<SettlementResult> Settled;
+        public event Action<SwordObject> SwordFinished;
 
         // ───────── 수명 주기 ─────────
 
@@ -89,6 +98,9 @@ namespace Smithy
             if (relics == null) relics = FindOrAdd<RelicManager>();
             if (dayCycle == null) dayCycle = FindOrAdd<DayCycleManager>();
             if (tribute == null) tribute = FindOrAdd<TributeSystem>();
+            if (endgame == null) endgame = FindOrAdd<EndgameManager>();
+            if (feel == null) feel = FindOrAdd<GameFeelManager>();
+            if (audioManager == null) audioManager = FindOrAdd<AudioManager>();
 
             if (views == null) Debug.LogError("CameraViewController가 씬에 없습니다 (CameraRig에 붙이세요).", this);
             if (player == null) Debug.LogError("PlayerInteraction이 씬에 없습니다 (Main Camera에 붙이세요).", this);
@@ -147,6 +159,8 @@ namespace Smithy
             DayStarted?.Invoke(day);
             StateChanged?.Invoke();
         }
+
+        public void NotifySwordFinished(SwordObject sword) => SwordFinished?.Invoke(sword);
 
         public void RaiseSettled(SettlementResult result)
         {

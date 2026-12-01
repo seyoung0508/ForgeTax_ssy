@@ -42,6 +42,7 @@ namespace Smithy
 
         float _cooldown;
         float _frenzyLeft;
+        int _combo;
         bool _autoStrike;
         Sequence _hammerSeq;
 
@@ -54,6 +55,8 @@ namespace Smithy
         /// <summary>타격 결과 (HUD, 사운드 등이 구독). 판정 즉시 발행된다.</summary>
         public event Action<StrikeResult> Struck;
         public event Action<bool> FrenzyChanged;
+        /// <summary>망치가 검에 닿는 순간 (판정, 타격 지점, 맞은 검). 파괴면 이 직후 검이 부서진다.</summary>
+        public event Action<StrikeResult, Vector3, SwordObject> Impacted;
 
         public override bool SupportsHold => true;
 
@@ -133,6 +136,7 @@ namespace Smithy
         {
             if (!CanInteract(p)) return;
             Sword = p.ReleaseFromHand();
+            _combo = 0;
             Sword.SetLocation(SwordLocation.Anvil);
             Sword.MoveTo(swordSlot, 0.15f);
             Game.NotifyAnvilChanged();
@@ -199,6 +203,8 @@ namespace Smithy
 
             _cooldown = frenzy ? cfg.frenzyStrikeCooldown : cfg.strikeCooldown;
             SwordObject struckSword = Sword;
+            _combo = outcome == Outcome.Break || outcome == Outcome.Damage ? 0 : _combo + 1;
+            result.Combo = _combo;
 
             if (outcome == Outcome.Break)
             {
@@ -302,6 +308,17 @@ namespace Smithy
         void Impact(StrikeResult result, SwordObject sword)
         {
             Vector3 at = sparkPoint != null ? sparkPoint.position : transform.position;
+
+            // 연출 매니저가 있으면 파티클·글자·소리·히트스톱·흔들림은 그쪽에 맡기고, 검의 물리 반응만 여기서 한다.
+            Impacted?.Invoke(result, at, sword);
+            if (GameFeelManager.Instance != null)
+            {
+                if (sword == null) return;
+                if (result.Outcome == Outcome.Break) sword.Shatter(at, whiteFlash: true);
+                else sword.PlayStrikeReaction(result.Outcome, withFlash: false);
+                return;
+            }
+
             Color color = ForgeRules.ColorOf(result.Outcome);
             CameraViewController views = Game != null ? Game.Views : null;
 

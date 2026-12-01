@@ -118,6 +118,26 @@ namespace Smithy
             ViewChanged?.Invoke(id);
         }
 
+        /// <summary>
+        /// 뷰 목록에 없는 임의의 앵커로 날아간다 (결전 같은 연출용). 다시 GoTo/SnapTo를 부르면 일반 뷰로 돌아온다.
+        /// </summary>
+        public Sequence FlyTo(Transform anchor, float fieldOfView, float duration, Ease ease = Ease.InOutSine)
+        {
+            if (anchor == null) return null;
+            _transition?.Kill();
+            _queued = null;
+            IsTransitioning = true;
+            _transition = DOTween.Sequence().SetUpdate(true).SetLink(gameObject);
+            _transition.Join(transform.DOMove(anchor.position, duration).SetEase(ease));
+            _transition.Join(transform.DORotateQuaternion(anchor.rotation, duration).SetEase(ease));
+            if (targetCamera != null && fieldOfView > 0f)
+                _transition.Join(targetCamera.DOFieldOfView(fieldOfView, duration).SetEase(ease));
+            _transition.OnComplete(() => IsTransitioning = false);
+            return _transition;
+        }
+
+        public Camera TargetCamera => targetCamera;
+
         /// <summary>DOShakePosition으로 카메라를 흔든다. 히트스탑 중에도 흔들리도록 unscaled.</summary>
         public void Shake(float strength, float duration, int vibrato = 25)
         {

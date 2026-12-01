@@ -36,6 +36,7 @@ namespace Smithy
             bool wasHot = s.Heat > 30f;
 
             s.Finish(bonus);
+            Game.NotifySwordFinished(s);
             Game.Toast($"완성! {s.DisplayName} — 가치 {Game.ValueOf(s):N0}");
 
             if (water != null) water.DOPunchScale(new Vector3(0.08f, 0f, 0.08f), 0.5f, 6, 0.5f).SetLink(gameObject);

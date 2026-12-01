@@ -126,7 +126,7 @@ namespace Smithy
 
         bool CheckPayment(SwordObject sword, long price)
         {
-            if (Game == null || Game.Phase != GamePhase.Work) return false;
+            if (Game == null || !Game.IsFreePlay) return false;
             if (sword == null)
             {
                 Game.Toast("완성된 검을 들고 오세요");

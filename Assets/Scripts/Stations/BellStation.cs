@@ -11,11 +11,13 @@ namespace Smithy
 
         void Reset() => view = ViewId.Tribute;
 
-        public override bool CanInteract(PlayerInteraction p) => Game != null && Game.Phase == GamePhase.Work;
+        public override bool CanInteract(PlayerInteraction p) => Game != null && Game.IsFreePlay;
 
         public override string GetPrompt(PlayerInteraction p)
         {
             if (Game == null) return "종";
+            if (Game.Phase == GamePhase.FinalForge)
+                return "종 울리기 — 결전 시작! 상납대 위 가장 강한 완성품으로 영주와 싸웁니다";
             return $"종 울리기 — {Game.Day}일차 정산 (상납대 {Game.TributeTotal:N0} / 할당량 {Game.Quota:N0})";
         }
 

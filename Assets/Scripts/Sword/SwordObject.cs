@@ -174,7 +174,7 @@ namespace Smithy
         // ───────── 연출 ─────────
 
         /// <summary>망치가 닿은 순간의 반응. DOPunchScale로 튕기고, 판정에 따라 세기와 흔들림이 다르다.</summary>
-        public void PlayStrikeReaction(Outcome outcome)
+        public void PlayStrikeReaction(Outcome outcome, bool withFlash = true)
         {
             _model.DOKill(true);
             _model.localScale = Vector3.one;
@@ -196,16 +196,16 @@ namespace Smithy
             {
                 // 손상: 좌우로 덜컥거리고 붉게 번쩍
                 _model.DOShakeRotation(0.3f, new Vector3(0f, 12f, 4f), 18, 90f, true).SetLink(gameObject);
-                FlashEmission(new Color(1f, 0.15f, 0.1f) * 2f, 0.25f);
+                if (withFlash) FlashEmission(new Color(1f, 0.15f, 0.1f) * 2f, 0.25f);
             }
-            else if (outcome == Outcome.Great)
+            else if (outcome == Outcome.Great && withFlash)
             {
                 FlashEmission(new Color(1f, 0.85f, 0.4f) * 5f, 0.35f);
             }
         }
 
         /// <summary>파괴: 파편으로 흩어지고 검 오브젝트는 사라진다.</summary>
-        public void Shatter(Vector3 impactPoint)
+        public void Shatter(Vector3 impactPoint, bool whiteFlash = false)
         {
             transform.DOKill();
             _model.DOKill();
@@ -224,7 +224,19 @@ namespace Smithy
                 t.position = transform.TransformPoint(new Vector3(along, 0f, 0f));
                 t.rotation = transform.rotation * Quaternion.Euler(0f, UnityEngine.Random.Range(-30f, 30f), 0f);
                 t.localScale = new Vector3(UnityEngine.Random.Range(0.04f, 0.09f), 0.012f, UnityEngine.Random.Range(0.03f, 0.05f));
-                RuntimeMaterials.Apply(shard.GetComponent<Renderer>(), Block, baseColor, emission);
+                Renderer shardRenderer = shard.GetComponent<Renderer>();
+                RuntimeMaterials.Apply(shardRenderer, Block, baseColor, emission);
+                if (whiteFlash)
+                {
+                    // 깨지는 순간 하얗게 번쩍였다가 원래 색으로
+                    float k = 1f;
+                    var block = new MaterialPropertyBlock();
+                    DOTween.To(() => k, v =>
+                        {
+                            k = v;
+                            RuntimeMaterials.Apply(shardRenderer, block, Color.Lerp(baseColor, Color.white, k), Color.Lerp(emission, Color.white * 4f, k));
+                        }, 0f, 0.25f).SetLink(shard);
+                }
 
                 var rb = shard.AddComponent<Rigidbody>();
                 rb.mass = 0.05f;
@@ -316,6 +328,32 @@ namespace Smithy
             }
             RuntimeMaterials.Apply(_blade, Block, baseColor, emission);
             RuntimeMaterials.Apply(_tip, Block, baseColor, emission);
+        }
+
+        /// <summary>
+        /// 히트 플래시: 검 전체(날·가드·손잡이)가 순간 하얗게 번쩍였다가 원래 색으로 돌아온다.
+        /// </summary>
+        public void PlayHitFlash(Color flashColor, float intensity, float duration)
+        {
+            _flash?.Kill();
+            SwordTier tier = Tier ?? new SwordTier();
+            Renderer[] parts = { _blade, _tip, _guard, _grip, _pommel };
+            Color[] bases = { tier.bladeColor, tier.bladeColor, tier.guardColor, tier.gripColor, tier.guardColor };
+            float k = 1f;
+            _flash = DOTween.To(() => k, v =>
+                {
+                    k = v;
+                    Color heat = CurrentHeatEmission();
+                    for (int i = 0; i < parts.Length; i++)
+                    {
+                        bool blade = i < 2;
+                        Color e = Color.Lerp(blade ? heat : Color.black, flashColor * intensity, k);
+                        RuntimeMaterials.Apply(parts[i], Block, Color.Lerp(bases[i], Color.white, k), e);
+                    }
+                }, 0f, duration)
+                .SetEase(Ease.InQuad)
+                .SetLink(gameObject)
+                .OnComplete(() => _shownHeat = -1f);
         }
 
         void FlashEmission(Color flash, float duration)

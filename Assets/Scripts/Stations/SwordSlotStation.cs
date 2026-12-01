@@ -133,6 +133,18 @@ namespace Smithy
             return -1;
         }
 
+        /// <summary>특정 검 하나를 칸에서 뺀다 (결전용 검 꺼내기 등).</summary>
+        public bool Remove(SwordObject sword)
+        {
+            for (int i = 0; i < _swords.Length; i++)
+            {
+                if (_swords[i] != sword || sword == null) continue;
+                _swords[i] = null;
+                return true;
+            }
+            return false;
+        }
+
         /// <summary>정산 때 상납대를 비운다. 검 오브젝트를 돌려주고 칸은 비운다.</summary>
         public List<SwordObject> TakeAll()
         {
